@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Singapore Taxi Fleet</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #050a12; font-family: 'DM Mono', monospace; overflow: hidden; height: 100vh; }
+
+  #map { width: 100vw; height: 100vh; }
+
+  /* Dark map tiles */
+  .leaflet-tile { filter: brightness(0.22) saturate(0.3) hue-rotate(180deg); }
+  .leaflet-container { background: #050a12; }
+
+  /* HUD */
+  .hud {
+    position: fixed;
+    top: 20px; left: 20px;
+    z-index: 1000;
+    background: rgba(5,10,18,0.88);
+    border: 1px solid rgba(0,229,255,0.2);
+    border-left: 3px solid #00e5ff;
+    padding: 16px 20px;
+    min-width: 230px;
+    backdrop-filter: blur(12px);
+  }
+  .hud-title { color: #00e5ff; font-size: 11px; letter-spacing: 3px; text-transform: uppercase; margin-bottom: 14px; opacity: 0.8; }
+  .hud-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 12px; }
+  .hud-label { color: #4a5a72; letter-spacing: 1px; }
+  .hud-val { color: #e8edf5; font-weight: 500; }
+  .hud-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; }
+
+  /* Legend */
+  .legend {
+    position: fixed;
+    bottom: 30px; left: 20px;
+    z-index: 1000;
+    background: rgba(5,10,18,0.88);
+    border: 1px solid rgba(255,255,255,0.07);
+    padding: 14px 18px;
+    backdrop-filter: blur(12px);
+  }
+  .legend-title { color: #4a5a72; font-size: 10px; letter-spacing: 2px; text-transform: uppercase; margin-bottom: 10px; }
+  .legend-item { display: flex; align-items: center; gap: 10px; font-size: 11px; color: #8a9ab8; margin-bottom: 6px; letter-spacing: 0.5px; }
+  .legend-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+
+  /* Status */
+  .status {
+    position: fixed;
+    top: 20px; right: 20px;
+    z-index: 1000;
+    background: rgba(5,10,18,0.88);
+    border: 1px solid rgba(255,255,255,0.07);
+    padding: 10px 16px;
+    font-size: 11px;
+    color: #00e5ff;
+    letter-spacing: 1px;
+    backdrop-filter: blur(12px);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .live-dot { width: 7px; height: 7px; border-radius: 50%; background: #00e5ff; animation: livepulse 1.2s ease-in-out infinite; }
+  @keyframes livepulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.3; transform: scale(0.7); }
+  }
+
+  /* Popup styling */
+  .leaflet-popup-content-wrapper {
+    background: rgba(8,14,26,0.96) !important;
+    border: 1px solid rgba(0,229,255,0.3) !important;
+    border-radius: 0 !important;
+    color: #e8edf5 !important;
+    box-shadow: 0 0 24px rgba(0,229,255,0.12) !important;
+  }
+  .leaflet-popup-tip { background: rgba(8,14,26,0.96) !important; }
+  .leaflet-popup-content { margin: 12px 16px !important; font-family: 'DM Mono', monospace; }
+  .popup-company { font-size: 13px; margin-bottom: 8px; letter-spacing: 1px; font-weight: 500; }
+  .popup-row { color: #5a6a85; font-size: 11px; margin-bottom: 3px; }
+  .popup-row span { color: #8a9ab8; }
+  .leaflet-popup-close-button { color: #4a5a72 !important; }
+</style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div class="hud">
+  <div class="hud-title">SG Fleet Simulation</div>
+  <div class="hud-row"><span class="hud-label">Active Taxis</span><span class="hud-val">10</span></div>
+  <div class="hud-row"><span class="hud-label">Avg Speed</span><span class="hud-val" id="hud-speed">— km/h</span></div>
+  <div class="hud-row"><span class="hud-label">Total Distance</span><span class="hud-val" id="hud-dist">0.0 km</span></div>
+  <div class="hud-row"><span class="hud-label">Elapsed</span><span class="hud-val" id="hud-time">00:00</span></div>
+</div>
+
+<div class="status"><div class="live-dot"></div>LIVE SIMULATION</div>
+
+<div class="legend" id="legend"><div class="legend-title">Companies</div></div>
+
+<script>
+// ===== MAP =====
+const map = L.map('map', {
+  center: [1.3521, 103.8198],
+  zoom: 12,
+  zoomControl: true,
+  attributionControl: true,
+});
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19,
+  attribution: '© OpenStreetMap'
+}).addTo(map);
+
+// ===== SINGAPORE WAYPOINTS =====
+const nodes = [
+  [1.2905, 103.8520], // Marina Bay Sands
+  [1.2834, 103.8607], // Gardens by the Bay
+  [1.3048, 103.8318], // Clarke Quay
+  [1.3000, 103.8558], // Bugis
+  [1.2966, 103.8520], // City Hall
+  [1.3138, 103.8065], // Novena
+  [1.3290, 103.8453], // Ang Mo Kio
+  [1.3521, 103.8767], // Hougang
+  [1.3496, 103.7486], // Woodlands
+  [1.3048, 103.7432], // Bukit Panjang
+  [1.2763, 103.8465], // Chinatown
+  [1.2800, 103.8350], // Tanjong Pagar
+  [1.2637, 103.8190], // Harbourfront
+  [1.3236, 103.9273], // Tampines
+  [1.3526, 103.9488], // Pasir Ris
+  [1.3100, 103.9053], // Bedok
+  [1.3390, 103.7471], // Choa Chu Kang
+  [1.3593, 103.8878], // Sengkang
+  [1.3764, 103.8460], // Yishun
+  [1.2948, 103.7730], // Jurong East
+  [1.3226, 103.7606], // Buona Vista
+  [1.3050, 103.8190], // Orchard
+  [1.3180, 103.8760], // Serangoon
+  [1.2848, 103.8280], // Outram
+  [1.3450, 103.8190], // Bishan
+  [1.3022, 103.8304], // Dhoby Ghaut
+  [1.2830, 103.8620], // Kallang
+  [1.3330, 103.7270], // Bukit Batok
+  [1.3280, 103.8040], // Thomson
+  [1.3670, 103.7720], // Sembawang
+];
+
+// ===== COMPANIES =====
+const COMPANIES = [
+  { name: 'ComfortDelGro', color: '#00e5ff' },
+  { name: 'Grab',          color: '#22c55e' },
+  { name: 'TADA',          color: '#ff6b35' },
+  { name: 'Gojek',         color: '#f59e0b' },
+  { name: 'Ryde',          color: '#a855f7' },
+];
+
+// Build legend
+const legendEl = document.getElementById('legend');
+COMPANIES.forEach(c => {
+  legendEl.innerHTML += `<div class="legend-item">
+    <span class="legend-dot" style="background:${c.color};box-shadow:0 0 6px ${c.color}"></span>${c.name}
+  </div>`;
+});
+
+// ===== TAXI ICON =====
+function makeTaxiIcon(color) {
+  return L.divIcon({
+    html: `<svg width="24" height="24" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="12" cy="12" r="10" fill="${color}" fill-opacity="0.15" stroke="${color}" stroke-width="1.5"/>
+      <circle cx="12" cy="12" r="4.5" fill="${color}"/>
+      <circle cx="12" cy="12" r="10" fill="none" stroke="${color}" stroke-width="1.2" stroke-opacity="0.5">
+        <animate attributeName="r" values="10;17;10" dur="1.8s" repeatCount="indefinite"/>
+        <animate attributeName="stroke-opacity" values="0.5;0;0.5" dur="1.8s" repeatCount="indefinite"/>
+      </circle>
+    </svg>`,
+    className: '',
+    iconSize: [24, 24],
+    iconAnchor: [12, 12],
+  });
+}
+
+// ===== OSRM ROAD ROUTING =====
+async function fetchRoadRoute(from, to) {
+  // OSRM public API - returns real road geometry
+  const url = `https://router.project-osrm.org/route/v1/driving/${from[1]},${from[0]};${to[1]},${to[0]}?overview=full&geometries=geojson`;
+  try {
+    const res = await fetch(url);
+    const data = await res.json();
+    if (data.routes && data.routes[0]) {
+      // coords come as [lng, lat], convert to [lat, lng] for Leaflet
+      return data.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
+    }
+  } catch(e) {}
+  // Fallback: straight line if API fails
+  return [from, to];
+}
+
+function pickTwo() {
+  const shuffled = [...nodes].sort(() => Math.random() - 0.5);
+  return [shuffled[0], shuffled[1]];
+}
+
+// ===== TAXI =====
+class Taxi {
+  constructor(id) {
+    this.id = id;
+    this.company = COMPANIES[Math.floor(Math.random() * COMPANIES.length)];
+    this.totalDist = 0;
+    this.trips = Math.floor(Math.random() * 10) + 1;
+    this.roadPoints = [];   // full road geometry [lat,lng]
+    this.ptIdx = 0;         // current point index along road
+    this.speed = 3 + Math.random() * 3; // points per frame step
+    this.moving = false;
+    this.currentSpd = (35 + Math.random() * 35).toFixed(0);
+
+    // Trail polyline (last N road points travelled)
+    this.trailLine = L.polyline([], {
+      color: this.company.color,
+      weight: 2.5,
+      opacity: 0.55,
+      dashArray: '6 5',
+    }).addTo(map);
+
+    // Marker — start at a random node
+    const startNode = nodes[Math.floor(Math.random() * nodes.length)];
+    this.marker = L.marker(startNode, {
+      icon: makeTaxiIcon(this.company.color),
+      zIndexOffset: 500,
+    }).addTo(map);
+    this.marker.bindPopup('');
+    this.marker.on('click', () => this.marker.setPopupContent(this.popupHTML()));
+
+    this.currentPos = startNode;
+    this.loadNextTrip();
+  }
+
+  async loadNextTrip() {
+    if (this.moving) return;
+    this.moving = true;
+
+    // Pick a random destination different from current
+    let dest;
+    do { dest = nodes[Math.floor(Math.random() * nodes.length)]; }
+    while (dest[0] === this.currentPos[0] && dest[1] === this.currentPos[1]);
+
+    const pts = await fetchRoadRoute(this.currentPos, dest);
+    this.roadPoints = pts;
+    this.ptIdx = 0;
+    this.currentPos = dest;
+    this.trips++;
+    this.currentSpd = (35 + Math.random() * 40).toFixed(0);
+  }
+
+  popupHTML() {
+    return `<div class="popup-company" style="color:${this.company.color}">${this.company.name}</div>
+      <div class="popup-row">Taxi ID: <span>SG-T${String(this.id).padStart(3,'0')}</span></div>
+      <div class="popup-row">Speed: <span>${this.currentSpd} km/h</span></div>
+      <div class="popup-row">Trips Today: <span>${this.trips}</span></div>
+      <div class="popup-row">Distance: <span>${this.totalDist.toFixed(1)} km</span></div>`;
+  }
+
+  step() {
+    if (!this.roadPoints.length) return;
+
+    // Advance along road geometry
+    const stepsPerFrame = Math.ceil(this.speed);
+    for (let s = 0; s < stepsPerFrame; s++) {
+      if (this.ptIdx < this.roadPoints.length - 1) {
+        this.ptIdx++;
+        this.totalDist += 0.04;
+      } else {
+        // Trip complete — load next
+        this.moving = false;
+        this.roadPoints = [];
+        this.loadNextTrip();
+        return;
+      }
+    }
+
+    const pos = this.roadPoints[this.ptIdx];
+    this.marker.setLatLng(pos);
+
+    // Show last 40 road points as trail
+    const trailStart = Math.max(0, this.ptIdx - 40);
+    this.trailLine.setLatLngs(this.roadPoints.slice(trailStart, this.ptIdx + 1));
+  }
+}
+
+// ===== SPAWN — stagger so API isn't hammered =====
+const taxis = [];
+for (let i = 0; i < 10; i++) {
+  setTimeout(() => taxis.push(new Taxi(i + 1)), i * 600);
+}
+
+// ===== ANIMATION LOOP =====
+let start = Date.now();
+function tick() {
+  taxis.forEach(t => t.step());
+
+  const dist = taxis.reduce((s, t) => s + t.totalDist, 0);
+  document.getElementById('hud-dist').textContent = dist.toFixed(1) + ' km';
+
+  const spd = (42 + Math.sin(Date.now() / 4000) * 12).toFixed(0);
+  document.getElementById('hud-speed').textContent = spd + ' km/h';
+
+  const elapsed = Math.floor((Date.now() - start) / 1000);
+  const mm = String(Math.floor(elapsed / 60)).padStart(2, '0');
+  const ss = String(elapsed % 60).padStart(2, '0');
+  document.getElementById('hud-time').textContent = `${mm}:${ss}`;
+
+  requestAnimationFrame(tick);
+}
+tick();
+</script>
+</body>
+</html>
